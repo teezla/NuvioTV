@@ -602,6 +602,14 @@ class PlaybackSettingsViewModel @Inject constructor(
         playerSettingsDataStore.setStreamAutoPlayTimeoutSeconds(seconds)
     }
 
+    suspend fun setPreloadNextEpisodeVideo(enabled: Boolean) {
+        playerSettingsDataStore.setPreloadNextEpisodeVideo(enabled)
+    }
+
+    suspend fun setNextEpisodeVideoBufferMb(mb: Int) {
+        playerSettingsDataStore.setNextEpisodeVideoBufferMb(mb)
+    }
+
     suspend fun setPreloadNextEpisodeSources(enabled: Boolean) {
         playerSettingsDataStore.setPreloadNextEpisodeSources(enabled)
     }

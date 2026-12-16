@@ -214,6 +214,23 @@ internal fun PlaybackStreamSelectionSection(
     )
 
     SettingsToggleRow(
+        title = stringResource(R.string.autoplay_prebuffer_video),
+        subtitle = stringResource(R.string.autoplay_prebuffer_video_sub),
+        checked = settings.preloadNextEpisodeVideo,
+        onToggle = { onUpdate { setPreloadNextEpisodeVideo(!settings.preloadNextEpisodeVideo) } }
+    )
+    if (settings.preloadNextEpisodeVideo) {
+        SliderSettingsItem(
+            title = stringResource(R.string.autoplay_prebuffer_video_cap),
+            subtitle = stringResource(R.string.autoplay_prebuffer_video_cap_sub),
+            values = listOf(8, 16, 24, 32, 48, 64),
+            selected = settings.nextEpisodeVideoBufferMb,
+            valueText = "${settings.nextEpisodeVideoBufferMb} MB",
+            onValueChange = { mb -> onUpdate { setNextEpisodeVideoBufferMb(mb) } }
+        )
+    }
+
+    SettingsToggleRow(
         title = stringResource(R.string.autoplay_reuse_last_link),
         subtitle = stringResource(R.string.autoplay_reuse_last_link_sub),
         checked = settings.streamReuseLastLinkEnabled,

@@ -3660,4 +3660,8 @@
         <item quantity="one">%d clip</item>
         <item quantity="other">%d clips</item>
     </plurals>
+    <string name="autoplay_prebuffer_video">Pre-buffer next episode video (experimental)</string>
+    <string name="autoplay_prebuffer_video_sub">Download the beginning of the predicted next HTTP video while playback has spare buffer. ExoPlayer only.</string>
+    <string name="autoplay_prebuffer_video_cap">Next episode pre-buffer limit</string>
+    <string name="autoplay_prebuffer_video_cap_sub">Maximum extra video data held in RAM. Current playback takes priority.</string>
 </resources>

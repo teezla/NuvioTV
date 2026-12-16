@@ -350,11 +350,13 @@ internal fun PlayerRuntimeController.resetPostPlayOverlayState(clearEpisode: Boo
         )
     }
     if (clearEpisode) {
+        if (currentPlayerSettingsForReport.preloadNextEpisodeVideo) cancelNextEpisodePreload()
         nextEpisodeVideo = null
     }
 }
 
 internal fun PlayerRuntimeController.evaluatePostPlayOverlayVisibility(positionMs: Long, durationMs: Long) {
+    mediaSourceFactory.nextEpisodeVideoBuffer.expire()
     if (_playbackTimeline.value.isLive) return
     if (!hasRenderedFirstFrame) return
     // Short debrid/error clips must never arm next-episode auto-play (see #2819).
@@ -393,6 +395,7 @@ internal fun PlayerRuntimeController.evaluatePostPlayOverlayVisibility(positionM
     if (preloadNextEpisodeSourcesSetting && !nextEpisodePreloadTriggered && state.nextEpisode != null) {
         val preloadLeadMs = maxOf(streamAutoPlayTimeoutSecondsSetting.toLong() * 1_000L, 10_000L)
             .coerceAtMost(30_000L)
+            .let { if (currentPlayerSettingsForReport.preloadNextEpisodeVideo) maxOf(it, 45_000L) else it }
         val shouldPreloadByCard = PlayerNextEpisodeRules.shouldShowNextEpisodeCard(
             positionMs = positionMs + preloadLeadMs,
             durationMs = effectiveDuration,

@@ -403,6 +403,8 @@ data class PlayerSettings(
     val streamAutoPlayReuseBingeGroup: Boolean = false,
     val streamAutoPlayTimeoutSeconds: Int = 10,
     val preloadNextEpisodeSources: Boolean = false,
+    val preloadNextEpisodeVideo: Boolean = false,
+    val nextEpisodeVideoBufferMb: Int = 32,
     val stillWatchingEnabled: Boolean = false,
     val stillWatchingEpisodeThreshold: Int = DEFAULT_STILL_WATCHING_EPISODE_THRESHOLD,
     val nextEpisodeThresholdMode: NextEpisodeThresholdMode = NextEpisodeThresholdMode.PERCENTAGE,
@@ -756,6 +758,8 @@ class PlayerSettingsDataStore @Inject constructor(
     private val streamAutoPlayReuseBingeGroupKey = booleanPreferencesKey("stream_auto_play_reuse_binge_group")
     private val streamAutoPlayTimeoutSecondsKey = intPreferencesKey("stream_auto_play_timeout_seconds")
     private val preloadNextEpisodeSourcesKey = booleanPreferencesKey("preload_next_episode_sources")
+    private val preloadNextEpisodeVideoKey = booleanPreferencesKey("preload_next_episode_video")
+    private val nextEpisodeVideoBufferMbKey = intPreferencesKey("next_episode_video_buffer_mb")
     private val stillWatchingEnabledKey = booleanPreferencesKey("still_watching_enabled")
     private val stillWatchingEpisodeThresholdKey = intPreferencesKey("still_watching_episode_threshold")
     private val nextEpisodeThresholdModeKey = stringPreferencesKey("next_episode_threshold_mode")
@@ -1198,6 +1202,8 @@ class PlayerSettingsDataStore @Inject constructor(
                     prefs[streamAutoPlayTimeoutSecondsKey]
                 ),
                 preloadNextEpisodeSources = prefs[preloadNextEpisodeSourcesKey] ?: false,
+                preloadNextEpisodeVideo = prefs[preloadNextEpisodeVideoKey] ?: false,
+                nextEpisodeVideoBufferMb = (prefs[nextEpisodeVideoBufferMbKey] ?: 32).coerceIn(8, 64),
                 stillWatchingEnabled = prefs[stillWatchingEnabledKey] ?: false,
                 stillWatchingEpisodeThreshold = prefs[stillWatchingEpisodeThresholdKey]
                     ?.coerceIn(
@@ -1658,6 +1664,14 @@ class PlayerSettingsDataStore @Inject constructor(
         store().edit { prefs ->
             prefs[streamAutoPlayTimeoutSecondsKey] = PlayerSettings.applyLegacyTimeoutSentinelMigration(seconds)
         }
+    }
+
+    suspend fun setPreloadNextEpisodeVideo(enabled: Boolean) {
+        store().edit { it[preloadNextEpisodeVideoKey] = enabled }
+    }
+
+    suspend fun setNextEpisodeVideoBufferMb(mb: Int) {
+        store().edit { it[nextEpisodeVideoBufferMbKey] = mb.coerceIn(8, 64) }
     }
 
     suspend fun setPreloadNextEpisodeSources(enabled: Boolean) {

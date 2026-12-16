@@ -69,6 +69,7 @@ import javax.net.ssl.TrustManager
 import javax.net.ssl.X509TrustManager
 
 internal class PlayerMediaSourceFactory(private val context: Context) {
+    internal val nextEpisodeVideoBuffer = NextEpisodeVideoBuffer(context)
     private var customExtractorsFactory: ExtractorsFactory? = null
     private var customSubtitleParserFactory: SubtitleParser.Factory? = null
     // Blu-ray clips use their own extractors instead of customExtractorsFactory; this lets the
@@ -357,7 +358,13 @@ internal class PlayerMediaSourceFactory(private val context: Context) {
         // TsExtractor cannot read. Strip it above the cache, which keeps the source's offsets.
         val bdav = !isHls && !isDash &&
             (bluray == BlurayPlaylistResolver.RemoteLayout.BdavClip || BlurayPlaylistResolver.isLikelyBdavM2tsUrl(url))
-        val mediaDataFactory = if (bdav) BdavM2tsDataSourceFactory(progressiveFactory) else progressiveFactory
+        val warmedFactory = if (!isHls && !isDash && !bdav && clearKeys == null) {
+            nextEpisodeVideoBuffer.wrapIfMatching(url, sanitizedHeaders, progressiveFactory)
+        } else {
+            nextEpisodeVideoBuffer.clear()
+            progressiveFactory
+        }
+        val mediaDataFactory = if (bdav) BdavM2tsDataSourceFactory(warmedFactory) else warmedFactory
         val extractorsFactory = if (bdav) {
             wrapBdavExtractors(createBdavExtractorsFactory(progressiveFactory), url)
         } else {
@@ -459,6 +466,7 @@ internal class PlayerMediaSourceFactory(private val context: Context) {
     }
 
     fun shutdown() {
+        nextEpisodeVideoBuffer.clear()
         ParallelRangeDataSource.releaseRetainedSession()
     }
 

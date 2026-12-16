@@ -23,6 +23,7 @@ import com.nuvio.tv.ui.components.SourceChipStatus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
@@ -1736,6 +1737,11 @@ internal fun PlayerRuntimeController.switchToEpisodeStream(
     _exoPlayer?.stop()
     cancelAfrPreflight()
 
+    if (currentPlayerSettingsForReport.preloadNextEpisodeVideo) {
+        nextEpisodePreloadJob?.cancel()
+        nextEpisodePreloadJob = null
+        nextEpisodePreloadTriggered = false
+    }
     val newHeaders = PlayerMediaSourceFactory.sanitizeHeaders(
         stream.behaviorHints?.proxyHeaders?.request
     )
@@ -1759,6 +1765,7 @@ internal fun PlayerRuntimeController.switchToEpisodeStream(
     val playbackHeaders = currentHeaders
     restartSourceFallback(playbackUrl, autoSelection)
     val targetVideoId = targetVideo?.id ?: _uiState.value.episodeStreamsForVideoId ?: currentVideoId
+    mediaSourceFactory.nextEpisodeVideoBuffer.armForPlayback(targetVideoId, playbackUrl, playbackHeaders)
     // Do not persist an episode switch under the outgoing episode's reuse key.
     if (targetVideoId == currentVideoId) {
         persistSelectedStreamForReuse(stream = stream, url = playbackUrl, headers = playbackHeaders)
@@ -2049,6 +2056,7 @@ internal fun PlayerRuntimeController.preloadNextEpisodeSources() {
         // The plugin-only modes continue a plugin series. After an addon stream they would
         // narrow the search and keep it from being reused by the episode picker.
         val continuingPlugin = scraperIdFromPluginBingeGroup(currentStreamBingeGroup) != null
+        var results: List<AddonStreams>? = null
         streamRepository.getStreamsFromAllAddons(
             type = type,
             videoId = nextVideo.id,
@@ -2058,7 +2066,40 @@ internal fun PlayerRuntimeController.preloadNextEpisodeSources() {
             preferredPluginOnly = continuingPlugin,
             continuePluginOnly = continuingPlugin,
             contentId = contentId
-        ).collect { /* results cached by StreamSearchSessionCache */ }
+        ).collect { if (it is NetworkResult.Success) results = it.data }
+        // Source cache behavior is unchanged. Video warming is speculative and never changes
+        // the authoritative selection or fallback path in playNextEpisode.
+        if (currentPlayerSettingsForReport.preloadNextEpisodeVideo) try {
+            val settings = currentPlayerSettingsForReport
+            val data = results.orEmpty()
+            val manual = settings.streamAutoPlayMode == StreamAutoPlayMode.MANUAL
+            if (manual && !settings.streamAutoPlayNextEpisodeEnabled &&
+                !settings.streamAutoPlayPreferBingeGroupForNextEpisode) return@launch
+            val addons = streamAddonsFor(nextVideo.id)
+            val watched = currentAddonName.takeIf { settings.streamAutoPlayPreferBingeGroupForNextEpisode }
+            val ordered = StreamAutoPlaySelector.orderAddonStreams(
+                data.withoutAddonsWhenContinuingPlugin(currentStreamBingeGroup), streamSourceOrder(addons),
+                serverStreams.preferredSourceNames(type, nextVideo.id), watched
+            )
+            val predicted = StreamAutoPlaySelector.selectAutoPlayStream(
+                streams = ordered.flattenInSearchOrder(),
+                mode = if (manual) StreamAutoPlayMode.FIRST_STREAM else settings.streamAutoPlayMode,
+                regexPattern = if (manual) "" else settings.streamAutoPlayRegex,
+                source = if (manual) StreamAutoPlaySource.ALL_SOURCES else settings.streamAutoPlaySource,
+                installedAddonNames = addons.map { it.displayName }.toSet(),
+                selectedAddons = if (manual) emptySet() else settings.streamAutoPlaySelectedAddons,
+                selectedPlugins = if (manual) emptySet() else settings.streamAutoPlaySelectedPlugins,
+                preferredBingeGroup = currentStreamBingeGroup.takeIf { settings.streamAutoPlayPreferBingeGroupForNextEpisode },
+                preferBingeGroupInSelection = settings.streamAutoPlayPreferBingeGroupForNextEpisode,
+                bingeGroupOnly = manual && settings.streamAutoPlayPreferBingeGroupForNextEpisode &&
+                    (!settings.streamAutoPlayNextEpisodeEnabled || !settings.streamAutoPlayNextEpisodeFallbackEnabled)
+            )
+            predicted?.let { warmNextEpisodeVideo(it, nextVideo.id) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            Log.d(PlayerRuntimeController.TAG, "Next episode video prediction skipped")
+        }
     }
 }
 
@@ -2066,6 +2107,33 @@ internal fun PlayerRuntimeController.cancelNextEpisodePreload() {
     nextEpisodePreloadJob?.cancel()
     nextEpisodePreloadJob = null
     nextEpisodePreloadTriggered = false
+    mediaSourceFactory.nextEpisodeVideoBuffer.clear()
+}
+
+private suspend fun PlayerRuntimeController.warmNextEpisodeVideo(stream: Stream, videoId: String) {
+    if (stream.isExternal() || stream.isUsenet() || stream.isTorrent() ||
+        stream.behaviorHints?.clearKeys != null || stream.serverTarget != null) return
+    val url = stream.url ?: return
+    val request = PlayerMediaSourceFactory.normalizePlaybackRequest(url, stream.behaviorHints?.proxyHeaders?.request)
+    val mime = PlayerMediaSourceFactory.inferMimeType(request.url, stream.behaviorHints?.filename,
+        stream.behaviorHints?.proxyHeaders?.response, stream.declaredType)
+    // Only ordinary progressive media. Unknown formats and adaptive/DRM sources use normal playback.
+    if (mime !in setOf("video/x-matroska", "video/mp4", "video/webm")) return
+    val settings = currentPlayerSettingsForReport
+    if (!settings.preloadNextEpisodeVideo) return
+    mediaSourceFactory.nextEpisodeVideoBuffer.warm(videoId, request.url, request.headers, settings.nextEpisodeVideoBufferMb) {
+        val player = _exoPlayer
+        val state = _uiState.value
+        !isInBackground && !isPartyControlLocked &&
+            currentInternalPlayerEngine == com.nuvio.tv.data.local.InternalPlayerEngine.EXOPLAYER &&
+            !state.postPlayDismissedForCurrentEpisode && currentPlayerSettingsForReport.preloadNextEpisodeVideo &&
+            currentPlayerSettingsForReport.nextEpisodeVideoBufferMb == settings.nextEpisodeVideoBufferMb &&
+            nextEpisodeVideo?.id == videoId && player != null && state.error.isNullOrBlank() &&
+            (player.playbackState == androidx.media3.common.Player.STATE_ENDED ||
+                (player.playbackState == androidx.media3.common.Player.STATE_READY && player.isPlaying &&
+                    (player.bufferedPosition - player.currentPosition >= 15_000L ||
+                        (player.duration > 0 && player.bufferedPosition >= player.duration - 500L))))
+    }
 }
 
 internal fun PlayerRuntimeController.playNextEpisode(userInitiated: Boolean = false) {
@@ -2398,6 +2466,15 @@ internal fun PlayerRuntimeController.playNextEpisode(userInitiated: Boolean = fa
             }
             val streamToPlay = resolveRun?.resolved
             if (streamToPlay != null) {
+                if (playerSettings.preloadNextEpisodeVideo) {
+                    // If different from the prediction, warm the actually resolved URL during
+                    // the existing countdown, without delaying playback or overlapping allocations.
+                    val earlyJob = nextEpisodePreloadJob
+                    nextEpisodePreloadJob = scope.launch {
+                        earlyJob?.cancelAndJoin()
+                        warmNextEpisodeVideo(streamToPlay, nextVideo.id)
+                    }
+                }
                 val sourceName = (streamToPlay.name?.takeIf { it.isNotBlank() } ?: streamToPlay.addonName).trim()
                 for (remaining in 3 downTo 1) {
                     _uiState.update { current ->

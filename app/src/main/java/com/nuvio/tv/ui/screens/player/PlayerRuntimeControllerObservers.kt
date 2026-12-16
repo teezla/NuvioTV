@@ -433,7 +433,8 @@ internal fun PlayerRuntimeController.observeSubtitleSettings() {
             streamAutoPlayFallbackStartupTimeoutSeconds = settings.streamAutoPlayFallbackStartupTimeoutSeconds
             streamAutoPlayNextEpisodeEnabledSetting = settings.streamAutoPlayNextEpisodeEnabled
             streamAutoPlayTimeoutSecondsSetting = settings.streamAutoPlayTimeoutSeconds
-            preloadNextEpisodeSourcesSetting = settings.preloadNextEpisodeSources
+            preloadNextEpisodeSourcesSetting = settings.preloadNextEpisodeSources || settings.preloadNextEpisodeVideo
+            if (!settings.preloadNextEpisodeVideo) mediaSourceFactory.nextEpisodeVideoBuffer.clear()
             _uiState.update {
                 it.copy(
                     streamAutoPlayMode = settings.streamAutoPlayMode,
